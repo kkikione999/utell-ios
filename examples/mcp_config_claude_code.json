@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "utell-ios": {
+      "command": "utell-ios",
+      "env": {
+        "UTELL_BUNDLE_ID": "com.example.yourapp"
+      }
+    }
+  }
+}
