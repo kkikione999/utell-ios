@@ -28,7 +28,8 @@ def find_semantic_ids(source_xml: str) -> list[tuple[str, str]]:
 
 def element_exists(source_xml: str, identifier: str) -> bool:
     """Check whether an element with the given identifier exists in the XML."""
-    return identifier in source_xml
+    pattern = rf'(?:identifier|name)="{re.escape(identifier)}"'
+    return bool(re.search(pattern, source_xml))
 
 
 def get_element_bounds(source_xml: str, identifier: str) -> tuple[int, int] | None:
@@ -40,7 +41,7 @@ def get_element_bounds(source_xml: str, identifier: str) -> tuple[int, int] | No
     """
     escaped = re.escape(identifier)
     pattern = (
-        rf'<.*?identifier="{escaped}".*?'
+        rf'<XCUIElementType\w+\s[^>]*?identifier="{escaped}"[^>]*?'
         rf'rect="\{{x=(\d+).*?y=(\d+).*?width=(\d+).*?height=(\d+)\}}"'
     )
     match = re.search(pattern, source_xml, re.DOTALL)
@@ -55,20 +56,22 @@ def get_element_bounds(source_xml: str, identifier: str) -> tuple[int, int] | No
     return (x + w // 2, y + h // 2)
 
 
+def _iter_elements(source_xml: str):
+    """Yield ``(element_type, attrs_dict)`` for each ``XCUIElementType*`` element."""
+    for match in _ELEMENT_RE.finditer(source_xml):
+        yield match.group(1), dict(_ATTR_RE.findall(match.group(2)))
+
+
 def detect_foreground_app(source_xml: str) -> str | None:
     """Extract the top-level application element's ``name`` attribute from the XML.
 
     Searches for the first ``XCUIElementTypeApplication`` element and returns
-    its ``name`` attribute value.  Returns ``None`` if no such element is found
-    or it has no ``name`` attribute.
+    its ``name`` attribute value.  Returns ``None`` if no Application element
+    is found at all.
     """
-    for match in _ELEMENT_RE.finditer(source_xml):
-        if match.group(1) == "Application":
-            attrs = dict(_ATTR_RE.findall(match.group(2)))
-            name = attrs.get("name")
-            if name:
-                return name
-            return None
+    for element_type, attrs in _iter_elements(source_xml):
+        if element_type == "Application":
+            return attrs.get("name")
     return None
 
 
@@ -132,13 +135,11 @@ def analyze_accessibility(source_xml: str) -> dict:
     total = 0
     with_id = 0
 
-    for match in _ELEMENT_RE.finditer(source_xml):
-        element_type = match.group(1)
+    for element_type, attrs in _iter_elements(source_xml):
         if element_type not in INTERACTIVE_TYPES:
             continue
 
         total += 1
-        attrs = dict(_ATTR_RE.findall(match.group(2)))
         name = attrs.get("name", "") or attrs.get("label", "")
 
         if name:

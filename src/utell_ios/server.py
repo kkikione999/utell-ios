@@ -15,6 +15,38 @@ from utell_ios import persistence, ui_parser
 from utell_ios.bridge_client import IOSBridgeClient
 
 # ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _tool_error_guard(fn):
+    """Decorator that catches exceptions and returns a standard error dict."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+    return wrapper
+
+
+def _build_error(
+    error: str,
+    build_output: str = "",
+    install_output: str = "",
+    app_path: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "success": False,
+        "build_output": build_output,
+        "install_output": install_output,
+        "app_path": app_path,
+        "error": error,
+    }
+
+# ---------------------------------------------------------------------------
 # Module-level state
 # ---------------------------------------------------------------------------
 
@@ -51,6 +83,7 @@ mcp = FastMCP("utell-ios")
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_check_environment() -> dict[str, Any]:
     """Check whether the iOS automation environment is ready.
 
@@ -59,15 +92,13 @@ def ios_check_environment() -> dict[str, Any]:
     Returns:
         ``{"ready": bool, "wda_state": dict}``
     """
-    try:
-        bridge = _get_bridge()
-        result = bridge.health_check()
-        return {"success": True, "ready": result.get("ready", False), "wda_state": result}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    result = bridge.health_check()
+    return {"success": True, "ready": result.get("ready", False), "wda_state": result}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_launch_app() -> dict[str, Any]:
     """Launch the target app on the booted iOS simulator.
 
@@ -76,16 +107,14 @@ def ios_launch_app() -> dict[str, Any]:
     Returns:
         ``{"success": bool, "session_id": str | None}``
     """
-    try:
-        bridge = _get_bridge()
-        result = bridge.launch_app()
-        success = result.get("status") == "ok"
-        return {"success": success, "session_id": bridge.session_id}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    result = bridge.launch_app()
+    success = result.get("status") == "ok"
+    return {"success": success, "session_id": bridge.session_id}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_terminate_app() -> dict[str, Any]:
     """Terminate the target app on the booted iOS simulator.
 
@@ -94,15 +123,13 @@ def ios_terminate_app() -> dict[str, Any]:
     Returns:
         ``{"success": bool}``
     """
-    try:
-        bridge = _get_bridge()
-        bridge.terminate_app()
-        return {"success": True}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    bridge.terminate_app()
+    return {"success": True}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_get_source() -> dict[str, Any]:
     """Retrieve the full UI accessibility tree of the running app.
 
@@ -113,24 +140,22 @@ def ios_get_source() -> dict[str, Any]:
         "semantic_ids": list, "source_preview": str}``
         where *source_preview* is the first 2000 characters of the XML.
     """
-    try:
-        bridge = _get_bridge()
-        bridge.ensure_session()
-        source = bridge.get_source()
-        screens = ui_parser.find_screens(source)
-        semantic_ids = ui_parser.find_semantic_ids(source)
-        return {
-            "success": True,
-            "source_length": len(source),
-            "screens": screens,
-            "semantic_ids": semantic_ids,
-            "source_preview": source[:2000],
-        }
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    bridge.ensure_session()
+    source = bridge.get_source()
+    screens = ui_parser.find_screens(source)
+    semantic_ids = ui_parser.find_semantic_ids(source)
+    return {
+        "success": True,
+        "source_length": len(source),
+        "screens": screens,
+        "semantic_ids": semantic_ids,
+        "source_preview": source[:2000],
+    }
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_find_element(strategy: str, value: str) -> dict[str, Any]:
     """Find a single UI element using the given locator strategy.
 
@@ -142,16 +167,14 @@ def ios_find_element(strategy: str, value: str) -> dict[str, Any]:
     Returns:
         ``{"found": bool, "element_id": str | None}``
     """
-    try:
-        bridge = _get_bridge()
-        result = bridge.find_element(strategy, value)
-        found = result.get("status") == "ok"
-        return {"success": True, "found": found, "element_id": result.get("element_id")}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    result = bridge.find_element(strategy, value)
+    found = result.get("status") == "ok"
+    return {"success": True, "found": found, "element_id": result.get("element_id")}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_find_elements(strategy: str, value: str) -> dict[str, Any]:
     """Find multiple UI elements using the given locator strategy.
 
@@ -163,21 +186,19 @@ def ios_find_elements(strategy: str, value: str) -> dict[str, Any]:
     Returns:
         ``{"found": bool, "count": int, "element_ids": list[str]}``
     """
-    try:
-        bridge = _get_bridge()
-        result = bridge.find_elements(strategy, value)
-        found = result.get("status") == "ok"
-        count = result.get("count", 0)
-        elements = result.get("elements", [])
-        element_ids = [
-            e.get("element_id") for e in elements if e.get("element_id")
-        ]
-        return {"success": True, "found": found, "count": count, "element_ids": element_ids}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    result = bridge.find_elements(strategy, value)
+    found = result.get("status") == "ok"
+    count = result.get("count", 0)
+    elements = result.get("elements", [])
+    element_ids = [
+        e.get("element_id") for e in elements if e.get("element_id")
+    ]
+    return {"success": True, "found": found, "count": count, "element_ids": element_ids}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_tap(element_id: str) -> dict[str, Any]:
     """Tap a UI element by its element ID.
 
@@ -187,16 +208,14 @@ def ios_tap(element_id: str) -> dict[str, Any]:
     Returns:
         ``{"success": bool}``
     """
-    try:
-        bridge = _get_bridge()
-        result = bridge._retry_once_on_invalid_session(lambda: bridge.tap(element_id))
-        success = result.get("status") == "ok"
-        return {"success": success}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    result = bridge.retry_on_invalid_session(lambda: bridge.tap(element_id))
+    success = result.get("status") == "ok"
+    return {"success": success}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_tap_coordinates(x: int, y: int) -> dict[str, Any]:
     """Tap at the specified screen coordinates.
 
@@ -207,16 +226,14 @@ def ios_tap_coordinates(x: int, y: int) -> dict[str, Any]:
     Returns:
         ``{"success": bool}``
     """
-    try:
-        bridge = _get_bridge()
-        result = bridge.tap_coordinates(x, y)
-        success = result.get("status") == "ok"
-        return {"success": success}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    result = bridge.tap_coordinates(x, y)
+    success = result.get("status") == "ok"
+    return {"success": success}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_input_text(
     element_id: str,
     text: str,
@@ -238,27 +255,25 @@ def ios_input_text(
     Returns:
         ``{"success": bool, "element_refound": bool}``
     """
-    try:
-        bridge = _get_bridge()
-        element_refound = False
-        effective_id = element_id
+    bridge = _get_bridge()
+    element_refound = False
+    effective_id = element_id
 
-        if strategy and value:
-            find_result = bridge.find_element(strategy, value)
-            if find_result.get("status") == "ok" and find_result.get(
-                "element_id"
-            ):
-                effective_id = find_result["element_id"]
-                element_refound = True
+    if strategy and value:
+        find_result = bridge.find_element(strategy, value)
+        if find_result.get("status") == "ok" and find_result.get(
+            "element_id"
+        ):
+            effective_id = find_result["element_id"]
+            element_refound = True
 
-        result = bridge.input_text(effective_id, text)
-        success = result.get("status") == "ok"
-        return {"success": success, "element_refound": element_refound}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    result = bridge.input_text(effective_id, text)
+    success = result.get("status") == "ok"
+    return {"success": success, "element_refound": element_refound}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_clear_text(element_id: str) -> dict[str, Any]:
     """Clear text in a UI element.
 
@@ -268,16 +283,14 @@ def ios_clear_text(element_id: str) -> dict[str, Any]:
     Returns:
         ``{"success": bool}``
     """
-    try:
-        bridge = _get_bridge()
-        result = bridge.clear_text(element_id)
-        success = result.get("status") == "ok"
-        return {"success": success}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    result = bridge.clear_text(element_id)
+    success = result.get("status") == "ok"
+    return {"success": success}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_swipe(
     x1: int,
     y1: int,
@@ -297,16 +310,14 @@ def ios_swipe(
     Returns:
         ``{"success": bool}``
     """
-    try:
-        bridge = _get_bridge()
-        result = bridge.swipe(x1, y1, x2, y2, duration_ms)
-        success = result.get("status") == "ok"
-        return {"success": success}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    result = bridge.swipe(x1, y1, x2, y2, duration_ms)
+    success = result.get("status") == "ok"
+    return {"success": success}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_element_exists(identifier: str) -> dict[str, Any]:
     """Check whether an element with the given identifier exists in the UI tree.
 
@@ -316,17 +327,15 @@ def ios_element_exists(identifier: str) -> dict[str, Any]:
     Returns:
         ``{"exists": bool}``
     """
-    try:
-        bridge = _get_bridge()
-        bridge.ensure_session()
-        source = bridge.get_source()
-        exists = ui_parser.element_exists(source, identifier)
-        return {"success": True, "exists": exists}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    bridge.ensure_session()
+    source = bridge.get_source()
+    exists = ui_parser.element_exists(source, identifier)
+    return {"success": True, "exists": exists}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_get_element_bounds(identifier: str) -> dict[str, Any]:
     """Get the center coordinates of an element by its identifier.
 
@@ -336,19 +345,17 @@ def ios_get_element_bounds(identifier: str) -> dict[str, Any]:
     Returns:
         ``{"found": bool, "x": int | None, "y": int | None}``
     """
-    try:
-        bridge = _get_bridge()
-        bridge.ensure_session()
-        source = bridge.get_source()
-        bounds = ui_parser.get_element_bounds(source, identifier)
-        if bounds is not None:
-            return {"success": True, "found": True, "x": bounds[0], "y": bounds[1]}
-        return {"success": True, "found": False, "x": None, "y": None}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    bridge.ensure_session()
+    source = bridge.get_source()
+    bounds = ui_parser.get_element_bounds(source, identifier)
+    if bounds is not None:
+        return {"success": True, "found": True, "x": bounds[0], "y": bounds[1]}
+    return {"success": True, "found": False, "x": None, "y": None}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_verify_persistence(
     token: str,
     expected_format: str = "",
@@ -367,19 +374,17 @@ def ios_verify_persistence(
         The full verification result dict with keys ``pass``, ``level``,
         ``detail``, and ``matches``.
     """
-    try:
-        bridge = _get_bridge()
-        result = persistence.verify_persistence(
-            bundle_id=bridge.bundle_id,
-            token=token,
-            expected_format=expected_format or None,
-        )
-        return {**result, "success": True}
-    except Exception as exc:
-        return {"success": False, "error": str(exc)}
+    bridge = _get_bridge()
+    result = persistence.verify_persistence(
+        bundle_id=bridge.bundle_id,
+        token=token,
+        expected_format=expected_format or None,
+    )
+    return {**result, "success": True}
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_build_and_install(
     scheme: str,
     project_path: str = "",
@@ -400,54 +405,22 @@ def ios_build_and_install(
     """
     # -- Validate scheme -------------------------------------------------------
     if not re.fullmatch(r"[A-Za-z0-9_-]+", scheme):
-        return {
-            "success": False,
-            "build_output": "",
-            "install_output": "",
-            "app_path": None,
-            "error": (
-                f"Invalid scheme '{scheme}': must match ^[A-Za-z0-9_-]+$"
-            ),
-        }
+        return _build_error(f"Invalid scheme '{scheme}': must match ^[A-Za-z0-9_-]+$")
 
     # -- Determine project or workspace flag -----------------------------------
     xcode_flag: list[str] = []
 
     if workspace_path:
         if not workspace_path.endswith(".xcworkspace"):
-            return {
-                "success": False,
-                "build_output": "",
-                "install_output": "",
-                "app_path": None,
-                "error": f"workspace_path must end with .xcworkspace, got '{workspace_path}'",
-            }
+            return _build_error(f"workspace_path must end with .xcworkspace, got '{workspace_path}'")
         if not Path(workspace_path).is_dir():
-            return {
-                "success": False,
-                "build_output": "",
-                "install_output": "",
-                "app_path": None,
-                "error": f"workspace_path does not exist: {workspace_path}",
-            }
+            return _build_error(f"workspace_path does not exist: {workspace_path}")
         xcode_flag = ["-workspace", workspace_path]
     elif project_path:
         if not project_path.endswith(".xcodeproj"):
-            return {
-                "success": False,
-                "build_output": "",
-                "install_output": "",
-                "app_path": None,
-                "error": f"project_path must end with .xcodeproj, got '{project_path}'",
-            }
+            return _build_error(f"project_path must end with .xcodeproj, got '{project_path}'")
         if not Path(project_path).is_dir():
-            return {
-                "success": False,
-                "build_output": "",
-                "install_output": "",
-                "app_path": None,
-                "error": f"project_path does not exist: {project_path}",
-            }
+            return _build_error(f"project_path does not exist: {project_path}")
         xcode_flag = ["-project", project_path]
     else:
         # Auto-detect: prefer .xcworkspace, then .xcodeproj in CWD
@@ -461,6 +434,7 @@ def ios_build_and_install(
                 xcode_flag = ["-project", str(projects[0])]
 
     derived_data_path = "/tmp/utell_ios_build"
+    shutil.rmtree(derived_data_path, ignore_errors=True)
 
     # -- Build -----------------------------------------------------------------
     build_cmd: list[str] = [
@@ -482,25 +456,14 @@ def ios_build_and_install(
     build_output_tail = "\n".join(build_output_lines[-50:])
 
     if build_result.returncode != 0:
-        return {
-            "success": False,
-            "build_output": build_output_tail,
-            "install_output": "",
-            "app_path": None,
-        }
+        return _build_error("Build failed", build_output=build_output_tail)
 
     # -- Find .app in derived data ---------------------------------------------
     products_dir = Path(derived_data_path) / "Build" / "Products" / "Debug-iphonesimulator"
     app_entries = list(products_dir.glob("*.app")) if products_dir.is_dir() else []
 
     if not app_entries:
-        return {
-            "success": False,
-            "build_output": build_output_tail,
-            "install_output": "",
-            "app_path": None,
-            "error": "Build succeeded but no .app found in derived data",
-        }
+        return _build_error("Build succeeded but no .app found in derived data", build_output=build_output_tail)
 
     app_path = str(app_entries[0])
 
@@ -517,12 +480,12 @@ def ios_build_and_install(
 
     install_output = install_result.stdout
     if install_result.returncode != 0:
-        return {
-            "success": False,
-            "build_output": build_output_tail,
-            "install_output": install_result.stderr or install_output,
-            "app_path": app_path,
-        }
+        return _build_error(
+            "Install failed",
+            build_output=build_output_tail,
+            install_output=install_result.stderr or install_output,
+            app_path=app_path,
+        )
 
     return {
         "success": True,
@@ -535,6 +498,33 @@ def ios_build_and_install(
 # ---------------------------------------------------------------------------
 # Smoke test
 # ---------------------------------------------------------------------------
+
+
+def _check_foreground(
+    bridge: IOSBridgeClient, source: str
+) -> tuple[dict[str, Any], str]:
+    """Check foreground app status, auto-retrying once if SpringBoard is detected.
+
+    Returns ``(check_dict, updated_source)``.
+    """
+    fg_app = ui_parser.detect_foreground_app(source)
+    if fg_app is None:
+        return {"status": "warn", "detail": "Could not determine foreground app from UI tree"}, source
+    if fg_app not in ui_parser.SPRINGBOARD_IDENTIFIERS:
+        return {"status": "pass", "detail": f"App in foreground: {fg_app}"}, source
+    # SpringBoard detected -- retry once
+    try:
+        bridge.launch_app()
+        source = bridge.get_source()
+        fg_app = ui_parser.detect_foreground_app(source)
+    except Exception:
+        pass
+    if fg_app in ui_parser.SPRINGBOARD_IDENTIFIERS or fg_app is None:
+        return {
+            "status": "fail",
+            "detail": "App not in foreground; SpringBoard detected. The app may have crashed or was not installed.",
+        }, source
+    return {"status": "pass", "detail": f"App in foreground: {fg_app}"}, source
 
 
 def _smoke_result(
@@ -551,6 +541,7 @@ def _smoke_result(
 
 
 @mcp.tool()
+@_tool_error_guard
 def ios_smoke_test(include_interaction: bool = False) -> dict[str, Any]:
     """Run a smoke test to check utell-ios compatibility with the target app.
 
@@ -669,38 +660,7 @@ def ios_smoke_test(include_interaction: bool = False) -> dict[str, Any]:
         return _smoke_result(checks, suggestions, "fail")
 
     # 4b. Foreground detection
-    fg_app = ui_parser.detect_foreground_app(source)
-    if fg_app is not None and fg_app in ui_parser.SPRINGBOARD_IDENTIFIERS:
-        # Auto-retry once
-        try:
-            bridge.launch_app()
-            source = bridge.get_source()
-            fg_app = ui_parser.detect_foreground_app(source)
-        except Exception:
-            pass
-        if fg_app in ui_parser.SPRINGBOARD_IDENTIFIERS or fg_app is None:
-            checks["foreground_detection"] = {
-                "status": "fail",
-                "detail": (
-                    "App not in foreground; SpringBoard detected. "
-                    "The app may have crashed or was not installed."
-                ),
-            }
-        else:
-            checks["foreground_detection"] = {
-                "status": "pass",
-                "detail": f"App in foreground: {fg_app}",
-            }
-    elif fg_app is None:
-        checks["foreground_detection"] = {
-            "status": "warn",
-            "detail": "Could not determine foreground app from UI tree",
-        }
-    else:
-        checks["foreground_detection"] = {
-            "status": "pass",
-            "detail": f"App in foreground: {fg_app}",
-        }
+    checks["foreground_detection"], source = _check_foreground(bridge, source)
 
     # 5. Accessibility coverage
     try:

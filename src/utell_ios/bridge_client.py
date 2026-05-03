@@ -7,6 +7,8 @@ from urllib import error, request
 
 from utell_ios import proxy
 
+_W3C_ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf"
+
 
 class IOSBridgeClient:
     """WebDriverAgent HTTP client for iOS simulator automation."""
@@ -127,9 +129,7 @@ class IOSBridgeClient:
         if resp["status"] == "ok":
             elem = resp.get("value", {}).get("value", resp.get("value", {}))
             if isinstance(elem, dict):
-                eid = elem.get("ELEMENT") or elem.get(
-                    "element-6066-11e4-a52e-4f735466cecf"
-                )
+                eid = elem.get("ELEMENT") or elem.get(_W3C_ELEMENT_KEY)
                 if eid:
                     return {"status": "ok", "element_id": eid, "element": elem}
         return {"status": "error", "response": resp}
@@ -149,9 +149,7 @@ class IOSBridgeClient:
             if isinstance(elems, list):
                 results = []
                 for e in elems:
-                    eid = e.get("ELEMENT") or e.get(
-                        "element-6066-11e4-a52e-4f735466cecf"
-                    )
+                    eid = e.get("ELEMENT") or e.get(_W3C_ELEMENT_KEY)
                     results.append({"element_id": eid, "element": e})
                 return {"status": "ok", "elements": results, "count": len(results)}
         return {"status": "error", "response": resp}
@@ -255,14 +253,15 @@ class IOSBridgeClient:
 
     # -- Session auto-recovery -----------------------------------------------
 
-    def _retry_once_on_invalid_session(self, fn: Any) -> dict:
+    def retry_on_invalid_session(self, fn: Any) -> dict:
         """Retry an operation once if the WDA session has expired."""
         resp = fn()
-        body = str(resp).lower()
-        if "invalid session id" in body or "session does not exist" in body:
-            self.session_id = None
-            self.create_session()
-            resp = fn()
+        if resp.get("status") == "error":
+            error_body = str(resp.get("body", "")).lower()
+            if "invalid session id" in error_body or "session does not exist" in error_body:
+                self.session_id = None
+                self.create_session()
+                resp = fn()
         return resp
 
     # -- Alert handling ------------------------------------------------------
