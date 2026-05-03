@@ -221,7 +221,14 @@ class IOSBridgeClient:
         )
         if self.session_id:
             self.delete_session()
-        return self.create_session()
+        result = self.create_session()
+        # Best-effort: bring the app to the foreground after launch.
+        if self.session_id:
+            try:
+                self.activate_app()
+            except Exception:
+                pass  # activate is best-effort; do not fail the launch
+        return result
 
     def terminate_app(self) -> dict:
         """Terminate the app via simctl and delete the WDA session."""
@@ -230,6 +237,21 @@ class IOSBridgeClient:
             capture_output=True, text=True, check=False,
         )
         return self.delete_session()
+
+    # -- App activation ------------------------------------------------------
+
+    def activate_app(self) -> dict:
+        """Bring the app to the foreground via WDA activate endpoint.
+
+        Requires an active WDA session.  Returns a safe result when no
+        session is established, without making any HTTP call.
+        """
+        if not self.session_id:
+            return {"status": "error", "value": "No active session"}
+        return self._post(
+            f"/session/{self.session_id}/wda/activate",
+            {"bundleId": self.bundle_id},
+        )
 
     # -- Session auto-recovery -----------------------------------------------
 
@@ -242,3 +264,29 @@ class IOSBridgeClient:
             self.create_session()
             resp = fn()
         return resp
+
+    # -- Alert handling ------------------------------------------------------
+
+    def dismiss_alerts(self) -> dict:
+        """Dismiss or accept any system alert that is currently displayed.
+
+        Tries the dismiss endpoint first; if that fails (no alert present),
+        falls back to the accept endpoint.  Returns a dict indicating whether
+        an alert was found and which action was taken.
+        """
+        if not self.session_id:
+            return {"status": "ok", "alert_present": False}
+
+        dismiss_resp = self._post(
+            f"/session/{self.session_id}/wda/alert/dismiss"
+        )
+        if dismiss_resp.get("status") == "ok":
+            return {"status": "ok", "alert_present": True, "action": "dismiss"}
+
+        accept_resp = self._post(
+            f"/session/{self.session_id}/wda/alert/accept"
+        )
+        if accept_resp.get("status") == "ok":
+            return {"status": "ok", "alert_present": True, "action": "accept"}
+
+        return {"status": "ok", "alert_present": False}

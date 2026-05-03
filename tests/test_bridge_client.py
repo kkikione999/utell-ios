@@ -215,6 +215,37 @@ class TestLaunchApp:
         assert client.session_id == "launched-session"
         assert result["status"] == "ok"
 
+    def test_launch_app_activates_foreground(self, client: IOSBridgeClient) -> None:
+        mock_session_resp = _mock_http_response(
+            {"value": {"sessionId": "activated-session"}}
+        )
+        with patch("utell_ios.bridge_client.subprocess.run"), \
+             patch.object(client, "_urlopen", return_value=mock_session_resp) as mock_open:
+            client.launch_app()
+
+        calls = mock_open.call_args_list
+        # Find the activate POST among the calls by inspecting request URLs
+        activate_calls = [
+            c for c in calls
+            if "wda/activate" in c[0][0].full_url
+        ]
+        assert len(activate_calls) >= 1, (
+            "Expected an activate call after session creation"
+        )
+        # Verify activate endpoint contains the correct session id
+        activate_request = activate_calls[0][0][0]  # first positional arg
+        assert "/session/activated-session/wda/activate" in activate_request.full_url
+
+
+class TestActivateApp:
+    def test_activate_app_no_session(self, client: IOSBridgeClient) -> None:
+        assert client.session_id is None
+        with patch.object(client, "_urlopen") as mock_open:
+            result = client.activate_app()
+
+        mock_open.assert_not_called()
+        assert result["status"] == "error"
+
 
 class TestTerminateApp:
     def test_terminate_app(self, client: IOSBridgeClient) -> None:
@@ -281,3 +312,58 @@ class TestProxyBypass:
             if hasattr(h, "proxy_open") and hasattr(h, "proxies"):
                 has_proxy = True
         assert has_proxy is True
+
+
+# ---------------------------------------------------------------------------
+# Alert dismissal
+# ---------------------------------------------------------------------------
+
+
+class TestDismissAlerts:
+    def test_dismiss_alert_success(self, client: IOSBridgeClient) -> None:
+        """When dismiss endpoint succeeds, return alert_present True."""
+        client.session_id = "alert-session"
+        ok_resp = _mock_http_response({"value": ""})
+        with patch.object(client, "_urlopen", return_value=ok_resp):
+            result = client.dismiss_alerts()
+
+        assert result["status"] == "ok"
+        assert result["alert_present"] is True
+        assert result["action"] == "dismiss"
+
+    def test_dismiss_alert_fallback_to_accept(
+        self, client: IOSBridgeClient
+    ) -> None:
+        """When dismiss fails but accept succeeds, return alert_present True."""
+        client.session_id = "alert-session"
+        err = _mock_http_error(400, "no such alert")
+        ok_resp = _mock_http_response({"value": ""})
+
+        call_count = 0
+
+        def _side_effect(req: object) -> MagicMock:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                raise err
+            return ok_resp
+
+        with patch.object(client, "_urlopen", side_effect=_side_effect):
+            result = client.dismiss_alerts()
+
+        assert result["status"] == "ok"
+        assert result["alert_present"] is True
+        assert result["action"] == "accept"
+
+    def test_dismiss_alert_none_present(
+        self, client: IOSBridgeClient
+    ) -> None:
+        """When both dismiss and accept fail, return alert_present False."""
+        client.session_id = "alert-session"
+        err = _mock_http_error(400, "no such alert")
+
+        with patch.object(client, "_urlopen", side_effect=err):
+            result = client.dismiss_alerts()
+
+        assert result["status"] == "ok"
+        assert result["alert_present"] is False

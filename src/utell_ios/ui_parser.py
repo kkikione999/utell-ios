@@ -53,3 +53,120 @@ def get_element_bounds(source_xml: str, identifier: str) -> tuple[int, int] | No
         int(match.group(4)),
     )
     return (x + w // 2, y + h // 2)
+
+
+def detect_foreground_app(source_xml: str) -> str | None:
+    """Extract the top-level application element's ``name`` attribute from the XML.
+
+    Searches for the first ``XCUIElementTypeApplication`` element and returns
+    its ``name`` attribute value.  Returns ``None`` if no such element is found
+    or it has no ``name`` attribute.
+    """
+    for match in _ELEMENT_RE.finditer(source_xml):
+        if match.group(1) == "Application":
+            attrs = dict(_ATTR_RE.findall(match.group(2)))
+            name = attrs.get("name")
+            if name:
+                return name
+            return None
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Accessibility coverage analysis
+# ---------------------------------------------------------------------------
+
+INTERACTIVE_TYPES: frozenset[str] = frozenset({
+    "Button", "TextField", "SecureTextField", "TextView",
+    "Switch", "Slider", "Picker", "Stepper",
+    "Cell", "SearchField", "Link",
+})
+
+_ELEMENT_RE = re.compile(r"<XCUIElementType(\w+)([^>]*?)(?:/>|>)")
+_ATTR_RE = re.compile(r'(\w+)="([^"]*)"')
+
+SPRINGBOARD_IDENTIFIERS: frozenset[str] = frozenset({"SpringBoard", "com.apple.springboard"})
+
+
+def _derive_identifier(name: str, element_type: str) -> str:
+    """Derive a snake_case accessibility identifier from element name and type."""
+    type_suffix = {
+        "Button": "btn",
+        "TextField": "textfield",
+        "SecureTextField": "securefield",
+        "TextView": "textview",
+        "Switch": "switch",
+        "Slider": "slider",
+        "Picker": "picker",
+        "Stepper": "stepper",
+        "Cell": "cell",
+        "SearchField": "searchfield",
+        "Link": "link",
+    }.get(element_type, element_type.lower())
+
+    if name:
+        s = re.sub(r"[^a-z0-9]+", "_", name.lower().strip()).strip("_")
+        if s:
+            return f"{s}_{type_suffix}"
+    return f"set_accessibility_id_for_{type_suffix}"
+
+
+def analyze_accessibility(source_xml: str) -> dict:
+    """Analyze accessibility coverage of interactive UI elements.
+
+    Scans all interactive elements (buttons, text fields, switches, etc.)
+    and reports how many have an accessible name (``name`` or ``label``
+    attribute in XCUI source XML).  Elements without any ``name`` or
+    ``label`` are considered missing accessibility coverage.
+
+    For elements missing a name, generates a suggested
+    ``accessibilityIdentifier`` and Swift code snippets for both SwiftUI
+    and UIKit, so developers can set explicit identifiers that make
+    ``ios_find_element(strategy="accessibility id", ...)`` work reliably.
+
+    Returns:
+        ``{"total_interactive": int, "with_identifier": int,
+        "coverage_percent": int, "missing": list[dict]}``
+    """
+    missing: list[dict] = []
+    total = 0
+    with_id = 0
+
+    for match in _ELEMENT_RE.finditer(source_xml):
+        element_type = match.group(1)
+        if element_type not in INTERACTIVE_TYPES:
+            continue
+
+        total += 1
+        attrs = dict(_ATTR_RE.findall(match.group(2)))
+        name = attrs.get("name", "") or attrs.get("label", "")
+
+        if name:
+            with_id += 1
+        else:
+            suggested_id = _derive_identifier(name, element_type)
+            missing.append({
+                "element_type": element_type,
+                "name": "",
+                "suggested_id": suggested_id,
+                "swiftui": f'.accessibilityIdentifier("{suggested_id}")',
+                "uikit": f'.accessibilityIdentifier = "{suggested_id}"',
+                "guidance": "Set an accessibilityIdentifier on this element so automated tests can find it.",
+            })
+
+    # Deduplicate by suggested_id, keeping first occurrence
+    seen_ids: set[str] = set()
+    deduped: list[dict] = []
+    for entry in missing:
+        if entry["suggested_id"] not in seen_ids:
+            seen_ids.add(entry["suggested_id"])
+            deduped.append(entry)
+
+    coverage = round(with_id / total * 100) if total > 0 else 0
+
+    return {
+        "total_interactive": total,
+        "with_identifier": with_id,
+        "coverage_percent": coverage,
+        "missing": deduped,
+    }

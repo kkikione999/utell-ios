@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -140,3 +142,143 @@ class TestErrorHandling:
 
         assert result["success"] is False
         assert "WDA down" in result["error"]
+
+
+class TestBuildAndInstallTool:
+    """Tests for the ios_build_and_install MCP tool."""
+
+    def _mock_subprocess_ok(self, stdout: str = "", stderr: str = "") -> MagicMock:
+        proc = MagicMock(spec=subprocess.CompletedProcess)
+        proc.returncode = 0
+        proc.stdout = stdout
+        proc.stderr = stderr
+        return proc
+
+    def _mock_subprocess_fail(self, stdout: str = "", stderr: str = "error") -> MagicMock:
+        proc = MagicMock(spec=subprocess.CompletedProcess)
+        proc.returncode = 1
+        proc.stdout = stdout
+        proc.stderr = stderr
+        return proc
+
+    def test_build_and_install_success(self) -> None:
+        """Successful build and install returns success=True and app_path set."""
+        build_proc = self._mock_subprocess_ok(stdout="BUILD SUCCEEDED\n")
+        install_proc = self._mock_subprocess_ok(stdout="Installed\n")
+
+        mock_app = MagicMock(spec=Path)
+        mock_app.is_dir.return_value = True
+        mock_app.__str__ = lambda self_: "/tmp/utell_ios_build/Build/Products/Debug-iphonesimulator/MyApp.app"
+
+        def fake_run(cmd, **kwargs):
+            if "xcodebuild" in cmd:
+                return build_proc
+            return install_proc
+
+        with (
+            patch("utell_ios.server.subprocess.run", side_effect=fake_run),
+            patch("utell_ios.server.Path.glob", return_value=[mock_app]),
+            patch("utell_ios.server.Path.is_dir", return_value=True),
+        ):
+            result = server.ios_build_and_install(
+                scheme="MyApp",
+                project_path="/fake/MyApp.xcodeproj",
+            )
+
+        assert result["success"] is True
+        assert result["app_path"] is not None
+        assert "MyApp.app" in result["app_path"]
+
+    def test_build_and_install_invalid_scheme(self) -> None:
+        """Invalid scheme is rejected without running any subprocess."""
+        result = server.ios_build_and_install(scheme="../../evil")
+
+        assert result["success"] is False
+        assert "error" in result
+        assert "Invalid scheme" in result["error"]
+        # No subprocess should have been invoked; just verify fast return
+        assert result["app_path"] is None
+
+    def test_build_and_install_build_failure(self) -> None:
+        """Build failure returns success=False with build output."""
+        build_proc = self._mock_subprocess_fail(
+            stdout="line1\nline2\nBUILD FAILED",
+            stderr="error details",
+        )
+
+        with (
+            patch(
+                "utell_ios.server.subprocess.run",
+                return_value=build_proc,
+            ),
+            patch("utell_ios.server.Path.is_dir", return_value=True),
+        ):
+            result = server.ios_build_and_install(
+                scheme="MyApp",
+                project_path="/fake/MyApp.xcodeproj",
+            )
+
+        assert result["success"] is False
+        assert "BUILD FAILED" in result["build_output"]
+        assert result["app_path"] is None
+
+
+class TestSmokeTestForeground:
+    """Tests for foreground detection and alert dismissal in ios_smoke_test."""
+
+    SPRINGBOARD_XML = (
+        '<XCUIElementTypeApplication name="SpringBoard">'
+        "<XCUIElementTypeWindow />"
+        "</XCUIElementTypeApplication>"
+    )
+    APP_XML = (
+        '<XCUIElementTypeApplication name="com.example.app">'
+        '<XCUIElementTypeButton name="Login" />'
+        "</XCUIElementTypeApplication>"
+    )
+
+    def _make_smoke_bridge(self, source_xml: str) -> MagicMock:
+        """Return a bridge mock suitable for the smoke test flow."""
+        bridge = _make_bridge_mock()
+        bridge.health_check.return_value = {"ready": True, "state": {"ready": True}}
+        bridge.launch_app.return_value = {"status": "ok"}
+        bridge.get_source.return_value = source_xml
+        bridge.dismiss_alerts.return_value = {"status": "ok", "alert_present": False}
+        return bridge
+
+    def test_smoke_test_springboard_detected(self) -> None:
+        """SpringBoard in UI tree produces a failing foreground_detection check."""
+        bridge = self._make_smoke_bridge(self.SPRINGBOARD_XML)
+        with patch.object(server, "_get_bridge", return_value=bridge):
+            result = server.ios_smoke_test()
+
+        fg = result["checks"].get("foreground_detection")
+        assert fg is not None
+        assert fg["status"] == "fail"
+        assert "SpringBoard" in fg["detail"]
+
+    def test_smoke_test_foreground_pass(self) -> None:
+        """Target app name in UI tree produces a passing foreground_detection check."""
+        bridge = self._make_smoke_bridge(self.APP_XML)
+        with patch.object(server, "_get_bridge", return_value=bridge):
+            result = server.ios_smoke_test()
+
+        fg = result["checks"].get("foreground_detection")
+        assert fg is not None
+        assert fg["status"] == "pass"
+
+    def test_smoke_test_alert_dismissed(self) -> None:
+        """dismiss_alerts returning alert_present=True creates an alert_dismissal check."""
+        bridge = self._make_smoke_bridge(self.APP_XML)
+        bridge.dismiss_alerts.return_value = {
+            "status": "ok",
+            "alert_present": True,
+            "action": "dismiss",
+        }
+        with patch.object(server, "_get_bridge", return_value=bridge):
+            result = server.ios_smoke_test()
+
+        alert = result["checks"].get("alert_dismissal")
+        assert alert is not None
+        assert alert["status"] == "info"
+        assert alert["alert_present"] is True
