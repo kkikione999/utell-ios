@@ -35,16 +35,28 @@ def element_exists(source_xml: str, identifier: str) -> bool:
 def get_element_bounds(source_xml: str, identifier: str) -> tuple[int, int] | None:
     """Compute the center coordinates of an element identified by *identifier*.
 
-    Parses the ``rect`` attribute surrounding the element and returns
-    ``(x + width // 2, y + height // 2)``.  Returns ``None`` if the
-    element is not found or has no parseable rect.
+    Searches for the first element whose ``identifier`` or ``name`` attribute
+    matches, then reads its ``x``, ``y``, ``width``, ``height`` attributes
+    (either directly on the tag or from a ``rect`` attribute).  Returns
+    ``(x + width // 2, y + height // 2)`` or ``None``.
     """
     escaped = re.escape(identifier)
-    pattern = (
-        rf'<XCUIElementType\w+\s[^>]*?identifier="{escaped}"[^>]*?'
-        rf'rect="\{{x=(\d+).*?y=(\d+).*?width=(\d+).*?height=(\d+)\}}"'
+
+    # Strategy 1: direct x/y/width/height attributes on the element tag.
+    pattern_direct = (
+        rf'<XCUIElementType\w+\s[^>]*?'
+        rf'(?:identifier|name)="{escaped}"[^>]*?'
+        rf'x="(\d+)"[^>]*?y="(\d+)"[^>]*?width="(\d+)"[^>]*?height="(\d+)"'
     )
-    match = re.search(pattern, source_xml, re.DOTALL)
+    match = re.search(pattern_direct, source_xml, re.DOTALL)
+    if not match:
+        # Strategy 2: rect="{{x=… y=… width=… height=…}}" attribute.
+        pattern_rect = (
+            rf'<XCUIElementType\w+\s[^>]*?'
+            rf'(?:identifier|name)="{escaped}"[^>]*?'
+            rf'rect="\{{x=(\d+).*?y=(\d+).*?width=(\d+).*?height=(\d+)\}}"'
+        )
+        match = re.search(pattern_rect, source_xml, re.DOTALL)
     if not match:
         return None
     x, y, w, h = (

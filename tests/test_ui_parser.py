@@ -47,6 +47,12 @@ XML_NO_BOUNDS = """\
 </XCUIElementTypeApplication>
 """
 
+XML_BOUNDS_BY_NAME = """\
+<XCUIElementTypeApplication>
+  <XCUIElementTypeButton name="Submit" rect="{x=20, y=40, width=200, height=100}" />
+</XCUIElementTypeApplication>
+"""
+
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -87,6 +93,12 @@ class TestGetElementBounds:
     def test_get_element_bounds_not_found(self) -> None:
         result = get_element_bounds(XML_NO_BOUNDS, "nonexistent")
         assert result is None
+
+    def test_get_element_bounds_by_name(self) -> None:
+        """Elements with only name (no identifier) should be findable."""
+        result = get_element_bounds(XML_BOUNDS_BY_NAME, "Submit")
+        assert result is not None
+        assert result == (120, 90)
 
 
 # ---------------------------------------------------------------------------
