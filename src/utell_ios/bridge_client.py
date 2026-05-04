@@ -264,6 +264,22 @@ class IOSBridgeClient:
                 resp = fn()
         return resp
 
+    # -- Screenshot ----------------------------------------------------------
+
+    def screenshot(self) -> dict:
+        """Take a screenshot via WDA.
+
+        Returns ``{"status": "ok", "png_base64": str}`` on success.
+        The value is a base64-encoded PNG image.
+        """
+        self.ensure_session()
+        resp = self._get(f"/session/{self.session_id}/screenshot")
+        if resp["status"] != "ok":
+            return resp
+        value = resp.get("value", {})
+        png_b64 = value.get("value", "") if isinstance(value, dict) else str(value)
+        return {"status": "ok", "png_base64": png_b64}
+
     # -- Alert handling ------------------------------------------------------
 
     def dismiss_alerts(self) -> dict:

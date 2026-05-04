@@ -21,3 +21,4 @@ utell-ios = "utell_ios.server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/utell_ios"]
+artifacts = ["src/utell_ios/native/loader.dylib"]

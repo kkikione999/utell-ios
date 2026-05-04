@@ -13,6 +13,7 @@ from mcp.server.fastmcp import FastMCP
 
 from utell_ios import persistence, ui_parser
 from utell_ios.bridge_client import IOSBridgeClient
+from utell_ios.preview_loader import PreviewOrchestrator, _resolve_xcode_flag, _save_screenshot
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -51,6 +52,7 @@ def _build_error(
 # ---------------------------------------------------------------------------
 
 _bridge: IOSBridgeClient | None = None
+_preview_orchestrator: PreviewOrchestrator | None = None
 
 
 def _get_bridge() -> IOSBridgeClient:
@@ -68,6 +70,14 @@ def _get_bridge() -> IOSBridgeClient:
             bundle_id=bundle_id, host=host, port=port,
         )
     return _bridge
+
+
+def _get_preview_orchestrator() -> PreviewOrchestrator:
+    """Return the lazily-created singleton ``PreviewOrchestrator``."""
+    global _preview_orchestrator
+    if _preview_orchestrator is None:
+        _preview_orchestrator = PreviewOrchestrator(_get_bridge())
+    return _preview_orchestrator
 
 
 # ---------------------------------------------------------------------------
@@ -408,30 +418,10 @@ def ios_build_and_install(
         return _build_error(f"Invalid scheme '{scheme}': must match ^[A-Za-z0-9_-]+$")
 
     # -- Determine project or workspace flag -----------------------------------
-    xcode_flag: list[str] = []
-
-    if workspace_path:
-        if not workspace_path.endswith(".xcworkspace"):
-            return _build_error(f"workspace_path must end with .xcworkspace, got '{workspace_path}'")
-        if not Path(workspace_path).is_dir():
-            return _build_error(f"workspace_path does not exist: {workspace_path}")
-        xcode_flag = ["-workspace", workspace_path]
-    elif project_path:
-        if not project_path.endswith(".xcodeproj"):
-            return _build_error(f"project_path must end with .xcodeproj, got '{project_path}'")
-        if not Path(project_path).is_dir():
-            return _build_error(f"project_path does not exist: {project_path}")
-        xcode_flag = ["-project", project_path]
-    else:
-        # Auto-detect: prefer .xcworkspace, then .xcodeproj in CWD
-        cwd = Path.cwd()
-        workspaces = list(cwd.glob("*.xcworkspace"))
-        if workspaces:
-            xcode_flag = ["-workspace", str(workspaces[0])]
-        else:
-            projects = list(cwd.glob("*.xcodeproj"))
-            if projects:
-                xcode_flag = ["-project", str(projects[0])]
+    xcode_flag_result = _resolve_xcode_flag(project_path, workspace_path)
+    if isinstance(xcode_flag_result, dict):
+        return _build_error(xcode_flag_result.get("error", "Unknown xcode resolution error"))
+    xcode_flag = xcode_flag_result
 
     derived_data_path = "/tmp/utell_ios_build"
     shutil.rmtree(derived_data_path, ignore_errors=True)
@@ -493,6 +483,94 @@ def ios_build_and_install(
         "install_output": install_output,
         "app_path": app_path,
     }
+
+
+# ---------------------------------------------------------------------------
+# Preview / Hot-reload tools
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+@_tool_error_guard
+def ios_screenshot(output_path: str = "") -> dict[str, Any]:
+    """Take a screenshot of the iOS simulator screen.
+
+    Captures the current screen via the WebDriverAgent screenshot endpoint
+    and saves it as a PNG file.
+
+    Args:
+        output_path: Optional path to save the PNG. Defaults to /tmp.
+
+    Returns:
+        ``{"success": bool, "screenshot_path": str}``
+    """
+    return _save_screenshot(_get_bridge(), output_path=output_path)
+
+
+@mcp.tool()
+@_tool_error_guard
+def ios_preview_build(
+    scheme: str,
+    project_path: str = "",
+    workspace_path: str = "",
+    preview_file: str = "",
+) -> dict[str, Any]:
+    """Build the app with preview support and launch it on the simulator.
+
+    Runs ``xcodebuild`` with dynamic replacement flags, injects a loader
+    dylib, and launches the app. This is a one-time slow operation (full
+    build). After this, use ``ios_preview_hot_reload`` for fast updates.
+
+    Args:
+        scheme: The Xcode scheme to build.
+        project_path: Optional path to a ``.xcodeproj`` directory.
+        workspace_path: Optional path to a ``.xcworkspace`` directory.
+        preview_file: Swift file to preview initially (containing #Preview or View).
+
+    Returns:
+        ``{"success": bool, "module_name": str, "build_output": str}``
+    """
+    orchestrator = _get_preview_orchestrator()
+    return orchestrator.preview_build(
+        scheme=scheme,
+        project_path=project_path,
+        workspace_path=workspace_path,
+        preview_file=preview_file,
+    )
+
+
+@mcp.tool()
+@_tool_error_guard
+def ios_preview_hot_reload(file_path: str) -> dict[str, Any]:
+    """Hot-reload a modified SwiftUI file and take a screenshot.
+
+    Parses the Swift file, compiles only the changed view body into a dylib
+    (seconds), injects it into the running app, and captures a screenshot.
+
+    Requires a prior successful ``ios_preview_build`` call.
+
+    Args:
+        file_path: Absolute path to the modified Swift file.
+
+    Returns:
+        ``{"success": bool, "screenshot_path": str | None,
+        "compile_output": str}``
+    """
+    orchestrator = _get_preview_orchestrator()
+    return orchestrator.hot_reload(file_path=file_path)
+
+
+@mcp.tool()
+@_tool_error_guard
+def ios_preview_status() -> dict[str, Any]:
+    """Check whether the SwiftUI preview system is active.
+
+    Returns:
+        ``{"active": bool, "socket_path": str | None,
+        "module_name": str | None}``
+    """
+    orchestrator = _get_preview_orchestrator()
+    return orchestrator.status()
 
 
 # ---------------------------------------------------------------------------
