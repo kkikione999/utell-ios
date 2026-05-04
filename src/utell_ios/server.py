@@ -13,7 +13,12 @@ from mcp.server.fastmcp import FastMCP
 
 from utell_ios import persistence, ui_parser
 from utell_ios.bridge_client import IOSBridgeClient
-from utell_ios.preview_loader import PreviewOrchestrator, _resolve_xcode_flag, _save_screenshot
+from utell_ios.preview_loader import (
+    PreviewOrchestrator,
+    _get_simulator_destination,
+    _resolve_xcode_flag,
+    _save_screenshot,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -431,7 +436,7 @@ def ios_build_and_install(
         "xcodebuild",
         "build",
         "-scheme", scheme,
-        "-destination", "platform=iOS Simulator,name=iPhone 16",
+        "-destination", _get_simulator_destination(),
         "-derivedDataPath", derived_data_path,
         *xcode_flag,
     ]

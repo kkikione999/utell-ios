@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from utell_ios.swift_parser import PreviewBlock, SwiftViewInfo
+from utell_ios.swift_parser import SwiftViewInfo
 
 REFRESH_SYMBOL = "axe_preview_refresh"
 
@@ -11,8 +11,9 @@ import SwiftUI
 {extra_imports}
 @_private(sourceFile: "{source_file}") import {module_name}
 
-struct _UtellPreviewWrapper: View {{
-    var body: some View {{
+extension {struct_name} {{
+    @_dynamicReplacement(for: body)
+    var _hotreload_body: some View {{
     {view_body}
     }}
 }}
@@ -21,13 +22,14 @@ import UIKit
 
 @_cdecl("{refresh_symbol}")
 public func _utellPreviewRefresh() {{
-    let hc = UIHostingController(rootView: AnyView(_UtellPreviewWrapper()))
-    for scene in UIApplication.shared.connectedScenes {{
-        guard let ws = scene as? UIWindowScene else {{ continue }}
-        guard let window = ws.windows.first else {{ continue }}
-        window.rootViewController = hc
-        window.makeKeyAndVisible()
-        break
+    DispatchQueue.main.async {{
+        for scene in UIApplication.shared.connectedScenes {{
+            guard let ws = scene as? UIWindowScene else {{ continue }}
+            for window in ws.windows {{
+                window.rootViewController?.view.setNeedsLayout()
+                window.rootViewController?.view.layoutIfNeeded()
+            }}
+        }}
     }}
 }}
 """
@@ -36,6 +38,7 @@ public func _utellPreviewRefresh() {{
 def generate_thunk(
     module_name: str,
     source_file_name: str,
+    struct_name: str,
     view_body_source: str,
     extra_imports: str = "",
 ) -> str:
@@ -43,22 +46,10 @@ def generate_thunk(
     return _THUNK_TEMPLATE.format(
         module_name=module_name,
         source_file=source_file_name,
+        struct_name=struct_name,
         view_body=body,
         extra_imports=extra_imports,
         refresh_symbol=REFRESH_SYMBOL,
-    )
-
-
-def generate_thunk_from_preview(
-    module_name: str,
-    preview: PreviewBlock,
-    extra_imports: str = "",
-) -> str:
-    return generate_thunk(
-        module_name=module_name,
-        source_file_name=preview.source_file,
-        view_body_source=preview.body,
-        extra_imports=extra_imports,
     )
 
 
@@ -67,11 +58,11 @@ def generate_thunk_from_view(
     view: SwiftViewInfo,
     extra_imports: str = "",
 ) -> str:
-    body = f"{view.struct_name}()"
     return generate_thunk(
         module_name=module_name,
         source_file_name=view.source_file,
-        view_body_source=body,
+        struct_name=view.struct_name,
+        view_body_source=view.view_body,
         extra_imports=extra_imports,
     )
 

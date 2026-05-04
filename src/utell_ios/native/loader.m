@@ -46,7 +46,7 @@ static void *listener_thread(void *arg) {
         while (n > 0 && (buf[n-1] == '\n' || buf[n-1] == '\r')) { buf[--n] = '\0'; }
 
         LOG("Loading dylib: %s", buf);
-        void *handle = dlopen(buf, RTLD_NOW);
+        void *handle = dlopen(buf, RTLD_LAZY);
         if (handle) {
             LOG("dlopen succeeded");
             typedef void (*RefreshFunc)(void);

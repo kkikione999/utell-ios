@@ -21,9 +21,31 @@ logger = logging.getLogger(__name__)
 
 _STATE_PATH = Path("/tmp/utell_preview_state.json")
 _DERIVED_DATA_PATH = Path("/tmp/utell_ios_preview_build")
-_SIMULATOR_DESTINATION = "platform=iOS Simulator,name=iPhone 16,OS=18.0"
 
 _LOADER_DYLIB = Path(__file__).parent / "native" / "loader.dylib"
+
+
+def _get_simulator_destination() -> str:
+    """Detect the booted iOS simulator and return an xcodebuild destination string."""
+    try:
+        result = subprocess.run(
+            ["xcrun", "simctl", "list", "devices", "booted", "-j"],
+            capture_output=True, text=True, check=False,
+        )
+        data = json.loads(result.stdout)
+        for runtime, devices in data.get("devices", {}).items():
+            for device in devices:
+                if device.get("state") == "Booted":
+                    for part in runtime.split("."):
+                        if part.startswith("iOS-"):
+                            ver = part[4:].replace("-", ".")
+                            return (
+                                f"platform=iOS Simulator,"
+                                f"name={device['name']},OS={ver}"
+                            )
+    except Exception:
+        pass
+    return "platform=iOS Simulator,name=iPhone 16"
 
 
 @dataclass
@@ -114,7 +136,7 @@ class PreviewOrchestrator:
         build_cmd = [
             "xcodebuild", "build",
             "-scheme", scheme,
-            "-destination", _SIMULATOR_DESTINATION,
+            "-destination", _get_simulator_destination(),
             "-derivedDataPath", str(_DERIVED_DATA_PATH),
             *xcode_flag,
             "OTHER_SWIFT_FLAGS=-Xfrontend -enable-implicit-dynamic -Xfrontend -enable-private-imports",
@@ -286,17 +308,21 @@ def _compile_thunk_for_file(
     sdk_version: str,
 ) -> dict:
     parsed = swift_parser.parse_file(file_path)
-    if not parsed.previews and not parsed.views:
-        return {"success": False, "error": f"No SwiftUI views or #Preview blocks found in {file_path}"}
+    if not parsed.views:
+        return {
+            "success": False,
+            "error": (
+                f"No SwiftUI view structs found in {file_path}. "
+                "Hot reload requires a struct conforming to View."
+            ),
+        }
 
     extra_imports = _extra_imports_from_parsed(parsed)
     source_file_name = Path(file_path).name
 
-    body_source: str | None = None
-    if parsed.previews:
-        body_source = parsed.previews[0].body
-    elif parsed.views:
-        body_source = f"{parsed.views[0].struct_name}()"
+    view = parsed.views[0]
+    struct_name = view.struct_name
+    body_source = view.view_body
 
     if not body_source:
         return {"success": False, "error": "Could not extract view body"}
@@ -304,6 +330,7 @@ def _compile_thunk_for_file(
     thunk_src = thunk_generator.generate_thunk(
         module_name=module_name,
         source_file_name=source_file_name,
+        struct_name=struct_name,
         view_body_source=body_source,
         extra_imports=extra_imports,
     )

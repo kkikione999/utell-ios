@@ -10,6 +10,7 @@ import pytest
 from utell_ios.preview_loader import (
     PreviewState,
     _clear_state,
+    _get_simulator_destination,
     _load_state,
     _save_state,
     _send_to_loader,
@@ -78,3 +79,48 @@ class TestSendToLoader:
         result = _send_to_loader("/tmp/nonexistent.sock", "/tmp/lib.dylib")
         assert result["ok"] is False
         assert "not found" in result["error"]
+
+
+class TestGetSimulatorDestination:
+
+    def test_parses_booted_device(self):
+        simctl_json = json.dumps({
+            "devices": {
+                "com.apple.CoreSimulator.SimRuntime.iOS-18-2": [
+                    {"name": "iPhone 16 Pro", "state": "Booted", "udid": "ABC"},
+                ],
+            },
+        })
+        mock_result = MagicMock()
+        mock_result.stdout = simctl_json
+        with patch("utell_ios.preview_loader.subprocess.run", return_value=mock_result):
+            dest = _get_simulator_destination()
+        assert dest == "platform=iOS Simulator,name=iPhone 16 Pro,OS=18.2"
+
+    def test_fallback_on_empty_output(self):
+        mock_result = MagicMock()
+        mock_result.stdout = "{}"
+        with patch("utell_ios.preview_loader.subprocess.run", return_value=mock_result):
+            dest = _get_simulator_destination()
+        assert dest == "platform=iOS Simulator,name=iPhone 16"
+
+    def test_fallback_on_exception(self):
+        with patch("utell_ios.preview_loader.subprocess.run", side_effect=OSError):
+            dest = _get_simulator_destination()
+        assert dest == "platform=iOS Simulator,name=iPhone 16"
+
+    def test_picks_first_when_multiple_booted(self):
+        simctl_json = json.dumps({
+            "devices": {
+                "com.apple.CoreSimulator.SimRuntime.iOS-17-5": [
+                    {"name": "iPhone SE", "state": "Booted", "udid": "111"},
+                    {"name": "iPhone 15", "state": "Booted", "udid": "222"},
+                ],
+            },
+        })
+        mock_result = MagicMock()
+        mock_result.stdout = simctl_json
+        with patch("utell_ios.preview_loader.subprocess.run", return_value=mock_result):
+            dest = _get_simulator_destination()
+        assert "iPhone SE" in dest
+        assert "OS=17.5" in dest

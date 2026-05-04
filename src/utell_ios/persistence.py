@@ -62,7 +62,11 @@ def search_token_in_storage(data_root: str, token: str) -> dict:
 
 
 def verify_persistence(
-    bundle_id: str, token: str, expected_format: str | None = None
+    bundle_id: str,
+    token: str,
+    expected_format: str | None = None,
+    *,
+    data_root: str | None = None,
 ) -> dict:
     """Full persistence verification for *token* in the app's data storage.
 
@@ -71,7 +75,7 @@ def verify_persistence(
 
     Returns ``{"pass": bool, "level": str, "detail": str, "matches": list}``.
     """
-    data_root = get_simulator_data_root(bundle_id)
+    data_root = data_root or get_simulator_data_root(bundle_id)
 
     # Search formatted form first when an expected format is given
     if expected_format:

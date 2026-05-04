@@ -34,12 +34,31 @@ def _activate_app(bridge: IOSBridgeClient) -> None:
     """
     if bridge.session_id is None:
         return
-    # Using _post() because no public method wraps the WDA activate endpoint.
     bridge._post(
         f"/session/{bridge.session_id}/wda/apps/activate",
         {"bundleId": BUNDLE_ID},
     )
-    time.sleep(2)
+    time.sleep(1)
+
+
+def _wait_for_ui(
+    bridge: IOSBridgeClient,
+    identifiers: tuple[str, ...],
+    timeout: float = 10.0,
+    poll: float = 1.0,
+) -> str:
+    """Poll source XML until one of *identifiers* appears or *timeout* elapses.
+
+    Returns the last source XML for the caller to assert on.
+    """
+    deadline = time.monotonic() + timeout
+    source = ""
+    while time.monotonic() < deadline:
+        source = bridge.get_source()
+        if any(ui_parser.element_exists(source, uid) for uid in identifiers):
+            return source
+        time.sleep(poll)
+    return source
 
 
 def _is_app_foregrounded(source: str) -> bool:
@@ -116,13 +135,14 @@ def test_lifecycle_on_both_simulators(port: int) -> None:
     ids=["primary", "secondary"],
 )
 def test_find_tabs_on_both_simulators(port: int) -> None:
-    """After launch, the source XML contains either tab or login identifiers."""
+    """After launch, the source XML contains tab bar or login identifiers."""
     bridge = IOSBridgeClient(bundle_id=BUNDLE_ID, host="127.0.0.1", port=port)
     try:
         bridge.launch_app()
         _activate_app(bridge)
 
-        source = bridge.get_source()
+        # Accept logged-in tabs, login screen, or Apple sign-in button
+        source = _wait_for_ui(bridge, ("tab-home", "login-screen"))
         assert isinstance(source, str)
         assert len(source) > 0
         assert _is_app_foregrounded(source), (
@@ -130,9 +150,9 @@ def test_find_tabs_on_both_simulators(port: int) -> None:
         )
 
         has_tabs = ui_parser.element_exists(source, "tab-home")
-        has_login = ui_parser.element_exists(source, "Sign in with Apple")
+        has_login = ui_parser.element_exists(source, "login-screen")
         assert has_tabs or has_login, (
-            "Source XML contains neither 'tab-home' nor 'Sign in with Apple'; "
+            "Source XML contains neither 'tab-home' nor 'login-screen'; "
             "app may not have loaded correctly"
         )
 

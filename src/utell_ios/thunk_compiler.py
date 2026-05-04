@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from dataclasses import dataclass
 
@@ -13,20 +14,31 @@ class CompileResult:
     stderr: str = ""
 
 
-_cached_sdk_version: str | None = None
 _cached_sdk_path: str | None = None
 
 
+def get_simulator_os_version() -> str:
+    """Detect the OS version of the booted iOS simulator."""
+    try:
+        result = subprocess.run(
+            ["xcrun", "simctl", "list", "devices", "booted", "-j"],
+            capture_output=True, text=True, check=False,
+        )
+        data = json.loads(result.stdout)
+        for runtime, devices in data.get("devices", {}).items():
+            for device in devices:
+                if device.get("state") == "Booted":
+                    for part in runtime.split("."):
+                        if part.startswith("iOS-"):
+                            return part[4:].replace("-", ".")
+    except Exception:
+        pass
+    return "18.0"
+
+
 def get_simulator_sdk_version() -> str:
-    global _cached_sdk_version
-    if _cached_sdk_version is not None:
-        return _cached_sdk_version
-    result = subprocess.run(
-        ["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"],
-        capture_output=True, text=True, check=False,
-    )
-    _cached_sdk_version = result.stdout.strip() or "18.0"
-    return _cached_sdk_version
+    """Return the Xcode SDK version (kept for backwards compatibility)."""
+    return get_simulator_os_version()
 
 
 def _get_simulator_sdk_path() -> str:
@@ -49,7 +61,7 @@ def compile_thunk(
     sdk_version: str = "",
 ) -> CompileResult:
     if not sdk_version:
-        sdk_version = get_simulator_sdk_version()
+        sdk_version = get_simulator_os_version()
 
     sdk_path = _get_simulator_sdk_path()
 
@@ -62,13 +74,9 @@ def compile_thunk(
         "-o", output_dylib_path,
         thunk_source_path,
         "-I", build_products_dir,
-        "-L", build_products_dir,
         "-Xfrontend", "-enable-private-imports",
-        "-Xfrontend", "-enable-implicit-dynamic",
-        "-Xfrontend", "-disable-previous-implementation-calls-in-dynamic-replacements",
         "-Xlinker", "-undefined",
-        "-Xlinker", "suppress",
-        "-Xlinker", "-flat_namespace",
+        "-Xlinker", "dynamic_lookup",
     ]
 
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)

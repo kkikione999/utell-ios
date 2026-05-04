@@ -17,10 +17,8 @@ def _make_side_effects(*returns):
 @pytest.fixture(autouse=True)
 def _clear_cache():
     import utell_ios.thunk_compiler as mod
-    mod._cached_sdk_version = None
     mod._cached_sdk_path = None
     yield
-    mod._cached_sdk_version = None
     mod._cached_sdk_path = None
 
 
@@ -50,8 +48,9 @@ class TestCompileThunk:
         assert "-emit-library" in swiftc_call
         assert "-Xfrontend" in swiftc_call
         assert "-enable-private-imports" in swiftc_call
-        assert "-enable-implicit-dynamic" in swiftc_call
         assert "-I" in swiftc_call
+        assert "-Xlinker" in swiftc_call
+        assert "dynamic_lookup" in swiftc_call
 
     @patch("utell_ios.thunk_compiler.subprocess.run")
     def test_compilation_failure(self, mock_run):
@@ -84,9 +83,32 @@ class TestCompileThunk:
             output_dylib_path="/tmp/thunk.dylib",
             build_products_dir="/tmp/products",
             product_name="MyApp",
-            sdk_version="26.1",
+            sdk_version="18.0",
         )
 
         swiftc_call = mock_run.call_args_list[1][0][0]
         target_idx = swiftc_call.index("-target")
-        assert "arm64-apple-ios26.1-simulator" == swiftc_call[target_idx + 1]
+        assert "arm64-apple-ios18.0-simulator" == swiftc_call[target_idx + 1]
+
+
+class TestGetSimulatorOSVersion:
+
+    @patch("utell_ios.thunk_compiler.subprocess.run")
+    def test_parses_booted_simulator(self, mock_run):
+        import json
+        simctl_json = json.dumps({
+            "devices": {
+                "com.apple.CoreSimulator.SimRuntime.iOS-18-0": [
+                    {"name": "iPhone 16 Pro", "state": "Booted", "udid": "ABC"},
+                ],
+            },
+        })
+        mock_run.return_value = MagicMock(stdout=simctl_json)
+        from utell_ios.thunk_compiler import get_simulator_os_version
+        assert get_simulator_os_version() == "18.0"
+
+    @patch("utell_ios.thunk_compiler.subprocess.run")
+    def test_fallback_on_error(self, mock_run):
+        mock_run.side_effect = OSError("no simctl")
+        from utell_ios.thunk_compiler import get_simulator_os_version
+        assert get_simulator_os_version() == "18.0"
