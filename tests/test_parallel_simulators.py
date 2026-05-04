@@ -1,11 +1,12 @@
 """Integration tests for multi-simulator parallel operation.
 
-Verifies that two simulators (primary on port 8100, secondary on port 8101)
-can be driven concurrently without interference.
+Verifies that two simulators can be driven concurrently without interference.
+Uses conftest fixtures for all app-specific configuration.
 """
 
 from __future__ import annotations
 
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -14,11 +15,30 @@ import pytest
 from utell_ios import ui_parser
 from utell_ios.bridge_client import IOSBridgeClient
 
-BUNDLE_ID = "com.hpsleeper.HpSleeper"
-PRIMARY_HOST = "127.0.0.1"
-PRIMARY_PORT = 8100
-SECONDARY_HOST = "127.0.0.1"
-SECONDARY_PORT = 8101
+
+# ---------------------------------------------------------------------------
+# Helper for parametrize (env vars read at collection time)
+# ---------------------------------------------------------------------------
+
+
+def _load_simulator_params() -> list[tuple[str, int]]:
+    """Read primary and secondary simulator params from env at collection time.
+
+    Returns a list of ``(host, port)`` tuples suitable for ``pytest.mark.parametrize``.
+    """
+    return [
+        (
+            os.environ.get("UTELL_INTEGRATION_HOST", "127.0.0.1"),
+            int(os.environ.get("UTELL_INTEGRATION_PORT", "8100")),
+        ),
+        (
+            os.environ.get("UTELL_INTEGRATION_SECONDARY_HOST", "127.0.0.1"),
+            int(os.environ.get("UTELL_INTEGRATION_SECONDARY_PORT", "8101")),
+        ),
+    ]
+
+
+_PARAMS = _load_simulator_params()
 
 
 # ---------------------------------------------------------------------------
@@ -26,7 +46,7 @@ SECONDARY_PORT = 8101
 # ---------------------------------------------------------------------------
 
 
-def _activate_app(bridge: IOSBridgeClient) -> None:
+def _activate_app(bridge: IOSBridgeClient, bundle_id: str) -> None:
     """Bring the app to the foreground via WDA activate endpoint.
 
     Needed when a system alert (e.g. Apple account verification) pushes the
@@ -36,7 +56,7 @@ def _activate_app(bridge: IOSBridgeClient) -> None:
         return
     bridge._post(
         f"/session/{bridge.session_id}/wda/apps/activate",
-        {"bundleId": BUNDLE_ID},
+        {"bundleId": bundle_id},
     )
     time.sleep(1)
 
@@ -61,34 +81,9 @@ def _wait_for_ui(
     return source
 
 
-def _is_app_foregrounded(source: str) -> bool:
+def _is_app_foregrounded(source: str, bundle_id: str) -> bool:
     """Return True if the accessibility tree belongs to the target app."""
-    return BUNDLE_ID in source
-
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture()
-def bridge_primary() -> IOSBridgeClient:
-    """Return a fresh IOSBridgeClient targeting the primary simulator."""
-    client = IOSBridgeClient(
-        bundle_id=BUNDLE_ID, host=PRIMARY_HOST, port=PRIMARY_PORT
-    )
-    yield client
-    client.terminate_app()
-
-
-@pytest.fixture()
-def bridge_secondary() -> IOSBridgeClient:
-    """Return a fresh IOSBridgeClient targeting the secondary simulator."""
-    client = IOSBridgeClient(
-        bundle_id=BUNDLE_ID, host=SECONDARY_HOST, port=SECONDARY_PORT
-    )
-    yield client
-    client.terminate_app()
+    return bundle_id in source
 
 
 # ---------------------------------------------------------------------------
@@ -98,13 +93,18 @@ def bridge_secondary() -> IOSBridgeClient:
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("port",),
-    [(PRIMARY_PORT,), (SECONDARY_PORT,)],
+    ("host", "port"),
+    _PARAMS,
     ids=["primary", "secondary"],
 )
-def test_lifecycle_on_both_simulators(port: int) -> None:
+def test_lifecycle_on_both_simulators(
+    integration_require_app: None,
+    integration_bundle_id: str,
+    host: str,
+    port: int,
+) -> None:
     """Full app lifecycle (health, launch, source, terminate) on each simulator."""
-    bridge = IOSBridgeClient(bundle_id=BUNDLE_ID, host="127.0.0.1", port=port)
+    bridge = IOSBridgeClient(bundle_id=integration_bundle_id, host=host, port=port)
     try:
         health = bridge.health_check()
         assert health["ready"] is True
@@ -130,31 +130,39 @@ def test_lifecycle_on_both_simulators(port: int) -> None:
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("port",),
-    [(PRIMARY_PORT,), (SECONDARY_PORT,)],
+    ("host", "port"),
+    _PARAMS,
     ids=["primary", "secondary"],
 )
-def test_find_tabs_on_both_simulators(port: int) -> None:
+def test_find_tabs_on_both_simulators(
+    integration_require_app: None,
+    integration_bundle_id: str,
+    integration_foreground_ids: tuple[str, ...],
+    host: str,
+    port: int,
+) -> None:
     """After launch, the source XML contains tab bar or login identifiers."""
-    bridge = IOSBridgeClient(bundle_id=BUNDLE_ID, host="127.0.0.1", port=port)
+    bridge = IOSBridgeClient(bundle_id=integration_bundle_id, host=host, port=port)
     try:
         bridge.launch_app()
-        _activate_app(bridge)
+        _activate_app(bridge, integration_bundle_id)
 
-        # Accept logged-in tabs, login screen, or Apple sign-in button
-        source = _wait_for_ui(bridge, ("tab-home", "login-screen"))
+        foreground_ids = integration_foreground_ids
+        source = _wait_for_ui(bridge, foreground_ids)
         assert isinstance(source, str)
         assert len(source) > 0
-        assert _is_app_foregrounded(source), (
+        assert _is_app_foregrounded(source, integration_bundle_id), (
             "App not in foreground; source belongs to a different process"
         )
 
-        has_tabs = ui_parser.element_exists(source, "tab-home")
-        has_login = ui_parser.element_exists(source, "login-screen")
-        assert has_tabs or has_login, (
-            "Source XML contains neither 'tab-home' nor 'login-screen'; "
-            "app may not have loaded correctly"
+        has_expected = any(
+            ui_parser.element_exists(source, uid) for uid in foreground_ids
         )
+        if foreground_ids:
+            assert has_expected, (
+                "Source XML contains none of the expected foreground identifiers; "
+                "app may not have loaded correctly"
+            )
 
         bridge.terminate_app()
     finally:
@@ -169,6 +177,7 @@ def test_find_tabs_on_both_simulators(port: int) -> None:
 
 @pytest.mark.integration
 def test_simultaneous_launch(
+    integration_require_app: None,
     bridge_primary: IOSBridgeClient,
     bridge_secondary: IOSBridgeClient,
 ) -> None:
